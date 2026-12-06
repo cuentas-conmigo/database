@@ -11,6 +11,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, Set};
 
 use crate::models::entities::{pago, taller};
+use crate::services::clabe::cuenta_activa_para_cobro;
 use crate::services::eventos::{ChargeRecord, EventStore, EventsError};
 use crate::services::pey::{ChargeRefs, ChargeRequest, PeyClient, PeyError, short_concept};
 
@@ -80,6 +81,9 @@ pub enum PaymentError {
 	Invalid(&'static str),
 	/// The account is not approved for real CoDi charges yet.
 	NotApproved,
+	/// The account has no ACTIVE bank account to receive CoDi payments: the tallerista
+	/// has not saved a CLABE yet, or Pey has not activated it with Banxico. Cash still works.
+	NoBankAccount,
 	Pey(PeyError),
 	Db(DbErr),
 	Events(EventsError),
@@ -169,6 +173,18 @@ impl PaymentService {
 		{
 			return Err(PaymentError::NotApproved);
 		}
+		// Without an ACTIVE bank account there is nowhere for the money to go, so the
+		// CoDi charge is not created at all. Same live-mode flag as the approval gate,
+		// so demos and tests without a CLABE keep working.
+		let bank_account_id: Option<String> = if self.approval_required && input.method != Method::Cash {
+			Some(
+				cuenta_activa_para_cobro(conn, input.tallerista_id)
+					.await?
+					.ok_or(PaymentError::NoBankAccount)?,
+			)
+		} else {
+			None
+		};
 		crate::models::entities::alumno::Entity::find_by_id(input.student_id)
 			.one(conn)
 			.await?
@@ -234,6 +250,7 @@ impl PaymentService {
 				concept: short_concept(&format!("{} {}", charge.label, workshop.nombre)),
 				num_ref: format!("{id:07}"),
 				created_at: now,
+				bank_account_id: bank_account_id.clone(),
 			};
 			match self.pey.create_push(&request, phone).await {
 				Ok(push) => {
@@ -256,6 +273,7 @@ impl PaymentService {
 				concept: short_concept(&format!("{} {}", charge.label, workshop.nombre)),
 				num_ref: format!("{id:07}"),
 				created_at: now,
+				bank_account_id: bank_account_id.clone(),
 			};
 			match self.pey.create_qr(&request).await {
 				Ok(qr) => {

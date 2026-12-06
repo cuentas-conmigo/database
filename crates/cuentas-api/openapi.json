@@ -1,6 +1,47 @@
 {
   "components": {
     "schemas": {
+      "BankAccountDto": {
+        "description": "The instructor's bank account for CoDi charges, as the app sees it.",
+        "properties": {
+          "clabeLast4": {
+            "description": "Last 4 digits of the CLABE; absent when there is no account.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "description": "Why Pey refused the registration, when `status` is `ERROR`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasAccount": {
+            "description": "`false` when no CLABE has been saved yet.",
+            "type": "boolean"
+          },
+          "holderName": {
+            "description": "Legal full name of the account holder; absent when there is no account.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`PENDING`, `PROCESSING`, `ACTIVE` or `ERROR`; absent when there is no account.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hasAccount"
+        ],
+        "type": "object"
+      },
       "ChargeOptionDto": {
         "properties": {
           "amount": {
@@ -303,6 +344,31 @@
         "required": [
           "student",
           "status"
+        ],
+        "type": "object"
+      },
+      "SaveBankAccountBody": {
+        "description": "What the app sends to save the instructor's bank account.",
+        "properties": {
+          "alias": {
+            "description": "Short name to recognize the account; optional.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clabe": {
+            "description": "CLABE de 18 dígitos.",
+            "type": "string"
+          },
+          "holderName": {
+            "description": "Legal full name of the account holder, as the bank has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clabe",
+          "holderName"
         ],
         "type": "object"
       },
@@ -738,6 +804,126 @@
         ]
       }
     },
+    "/v1/cuenta/clabe": {
+      "get": {
+        "operationId": "cuenta_clabe_ver",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankAccountDto"
+                }
+              }
+            },
+            "description": "The bank account, or `hasAccount: false` when none is saved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Wrong or missing login"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Tallerista not found"
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Reads the instructor's bank account. While Pey still has it `PENDING` or `PROCESSING`,\nasks Pey for the current status first, so the app stops showing \"en revisión\" as soon\nas Banxico activates it (up to 5 business days). A Pey outage does not break the read.",
+        "tags": [
+          "cuenta"
+        ]
+      },
+      "put": {
+        "operationId": "cuenta_clabe_guardar",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveBankAccountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankAccountDto"
+                }
+              }
+            },
+            "description": "The bank account with its status in Pey"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A field to fix, in plain Spanish in `message`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Wrong or missing login"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Tallerista not found"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Pey could not register the bank account"
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Saves the instructor's CLABE and registers it with Pey. Pey is asked first: if Pey\nrefuses the account, nothing is saved and the instructor can fix the data and retry.\nA new CLABE replaces the previous one; the old account stays registered at Pey\n(Pey documents no way to delete one), it simply stops receiving charges.",
+        "tags": [
+          "cuenta"
+        ]
+      }
+    },
     "/v1/pagos/cobrar": {
       "post": {
         "operationId": "pagos_cobrar",
@@ -790,7 +976,7 @@
                 }
               }
             },
-            "description": "With Pey live, the team has not approved this account for CoDi charges (`charges-not-approved`); cash still works"
+            "description": "With Pey live, the team has not approved this account for CoDi charges (`charges-not-approved`), or the account has no active bank account yet (`clabe-missing`); cash still works"
           },
           "404": {
             "content": {

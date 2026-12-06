@@ -173,6 +173,11 @@ impl From<PaymentError> for AppError {
 				"charges-not-approved",
 				"this account cannot start CoDi charges until the team approves it",
 			),
+			PaymentError::NoBankAccount => Self::new(
+				StatusCode::FORBIDDEN,
+				"clabe-missing",
+				"this account has no active bank account to receive CoDi payments",
+			),
 			PaymentError::Pey(error) => {
 				tracing::warn!(%error, "pey rejected the charge");
 				Self::new(

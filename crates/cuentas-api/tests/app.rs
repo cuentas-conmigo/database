@@ -555,6 +555,16 @@ async fn only_approved_accounts_start_codi_charges_when_pey_is_live() {
 		"the seeded demo account starts approved"
 	);
 	let maria = maria["id"].as_i64().unwrap();
+	// CoDi charges also need an active bank account; the simulated Pey activates it at once.
+	let (status, _) = call(
+		&app,
+		test::TestRequest::put()
+			.uri("/v1/cuenta/clabe")
+			.insert_header(auth())
+			.set_json(json!({ "clabe": "012180015826225713", "holderName": "María González" })),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
 	let (status, _) = call(&app, charge("qr")).await;
 	assert_eq!(status, StatusCode::CREATED);
 
