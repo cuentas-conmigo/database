@@ -1,12 +1,15 @@
 //! Pey without network, for demos and tests.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
-use super::{ChargeRefs, ChargeRequest, Paid, PeyClient, PeyError, PushCharge, QrCharge};
+use super::{
+	BankAccount, ChargeRefs, ChargeRequest, Paid, PeyClient, PeyError, PushCharge, QrCharge, RegisterBankAccount,
+};
 
 /// Clock used to decide when a simulated payment is paid; replaceable in tests.
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -16,11 +19,17 @@ pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 pub struct SimulatedPey {
 	settle_after: Duration,
 	clock: Clock,
+	/// Bank accounts registered here, by the id `register_bank_account` gave them.
+	accounts: Mutex<HashMap<String, BankAccount>>,
 }
 
 impl SimulatedPey {
 	pub fn new(settle_after: Duration, clock: Clock) -> Self {
-		Self { settle_after, clock }
+		Self {
+			settle_after,
+			clock,
+			accounts: Mutex::new(HashMap::new()),
+		}
 	}
 }
 
@@ -58,5 +67,35 @@ impl PeyClient for SimulatedPey {
 
 	fn webhook_secret(&self) -> Option<&str> {
 		None
+	}
+
+	async fn register_bank_account(&self, account: &RegisterBankAccount) -> Result<BankAccount, PeyError> {
+		// The simulation activates the account at once; with Pey live it takes up to
+		// 5 business days with Banxico.
+		let registered = BankAccount {
+			id: format!(
+				"demo-{}",
+				account.clabe.get(account.clabe.len().saturating_sub(4)..).unwrap_or("")
+			),
+			clabe: account.clabe.clone(),
+			status: "ACTIVE".to_string(),
+			error_message: None,
+		};
+		self
+			.accounts
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.insert(registered.id.clone(), registered.clone());
+		Ok(registered)
+	}
+
+	async fn get_bank_account(&self, id: &str) -> Result<BankAccount, PeyError> {
+		self
+			.accounts
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.get(id)
+			.cloned()
+			.ok_or_else(|| PeyError(format!("no simulated bank account {id}")))
 	}
 }

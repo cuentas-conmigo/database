@@ -9,7 +9,10 @@ use chrono::{TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{ChargeRefs, ChargeRequest, Paid, PeyClient, PeyError, PushCharge, QrCharge, short_concept};
+use super::{
+	BankAccount, ChargeRefs, ChargeRequest, Paid, PeyClient, PeyError, PushCharge, QrCharge, RegisterBankAccount,
+	short_concept,
+};
 
 /// API key and webhook secret, read once from Secrets Manager. Never logged.
 #[derive(Clone)]
@@ -97,6 +100,27 @@ struct TransactionPage {
 	items: Vec<Transaction>,
 }
 
+/// A bank account as Pey returns it (ver <https://docs.pey.mx/docs/types/bank-account/>).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BankAccountResponse {
+	id: String,
+	clabe: String,
+	codi_status: String,
+	error_message: Option<String>,
+}
+
+impl From<BankAccountResponse> for BankAccount {
+	fn from(response: BankAccountResponse) -> Self {
+		Self {
+			id: response.id,
+			clabe: response.clabe,
+			status: response.codi_status,
+			error_message: response.error_message,
+		}
+	}
+}
+
 impl LivePey {
 	pub fn new(base_url: String, credentials: PeyCredentials) -> Result<Self, PeyError> {
 		let http = reqwest::Client::builder()
@@ -161,12 +185,19 @@ impl LivePey {
 }
 
 fn charge_body(request: &ChargeRequest) -> serde_json::Value {
-	json!({
+	let mut body = json!({
 			"amount": request.amount,
 			"concept": short_concept(&request.concept),
 			"numRef": request.num_ref,
 			"metadata": { "pagoId": request.payment_id },
-	})
+	});
+	// The account that receives this payment. Without it, the money goes to the account
+	// linked to the API key — which is why, before this change, there was nowhere to
+	// assign the CLABE.
+	if let Some(account) = &request.bank_account_id {
+		body["bankAccountId"] = json!(account);
+	}
+	body
 }
 
 fn as_paid(transaction: &Transaction) -> Option<Paid> {
@@ -219,6 +250,17 @@ impl PeyClient for LivePey {
 
 	fn webhook_secret(&self) -> Option<&str> {
 		self.credentials.webhook_secret.as_deref()
+	}
+
+	async fn register_bank_account(&self, account: &RegisterBankAccount) -> Result<BankAccount, PeyError> {
+		let body = serde_json::to_value(account).map_err(|error| PeyError(format!("bank account: {error}")))?;
+		let response: BankAccountResponse = self.post("/bank-account", body).await?;
+		Ok(response.into())
+	}
+
+	async fn get_bank_account(&self, id: &str) -> Result<BankAccount, PeyError> {
+		let response: BankAccountResponse = self.get(&format!("/bank-account/{id}")).await?;
+		Ok(response.into())
 	}
 }
 

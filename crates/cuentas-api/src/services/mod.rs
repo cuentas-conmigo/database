@@ -8,6 +8,7 @@
 
 pub mod acceso;
 mod alumnos;
+pub mod clabe;
 pub mod cobros;
 mod comun;
 pub mod contactos;

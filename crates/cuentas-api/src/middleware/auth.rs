@@ -180,6 +180,8 @@ fn es_de_la_app(metodo: &Method, ruta: &str) -> bool {
 		("POST", ["v1", "alumnos", id, "unirse"]) => numero(id),
 		("POST", ["v1", "pagos", "cobrar"]) => true,
 		("DELETE", ["v1", "cuenta"]) => true,
+		("GET", ["v1", "cuenta", "clabe"]) => true,
+		("PUT", ["v1", "cuenta", "clabe"]) => true,
 		("GET", ["v1", "pagos", id]) => numero(id),
 		_ => false,
 	}
