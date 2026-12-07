@@ -150,7 +150,13 @@ async fn el_servidor_lista_y_modifica_alumnos() {
 
 #[actix_web::test]
 async fn la_cuenta_muestra_solo_los_datos_del_tallerista() {
+	use sea_orm::ConnectionTrait;
+
 	let db = db::base_de_prueba().await;
+	// Los pagos de ejemplo son de 2026-11: pasan al mes en curso para no depender de la fecha.
+	db.execute_unprepared("UPDATE pagos SET periodo = periodo_actual() WHERE periodo = '2026-11'")
+		.await
+		.unwrap();
 	let servicio = test::init_service(
 		App::new()
 			.app_data(web::Data::new(db))
