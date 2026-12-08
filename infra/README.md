@@ -23,7 +23,10 @@ app ──HTTPS──▶ CloudFront ──HTTP:80──▶ EC2 t4g.small (Docker
 | `bootstrap/` | S3 bucket for OpenTofu state (local state; apply once) |
 | `*.tf` | Main stack (state in S3, with S3-native locking) |
 | `user-data.sh.tftpl` | First boot: Docker, Compose, `/opt/pagacontufoto/docker-compose.yml`, systemd unit |
+| `ci.tf` | GitHub OIDC provider and the `pagacontufoto-deploy` role, which only the `production` environment of `cuentas-conmigo/database` can assume |
 | `deploy.sh` | Build the image (arm64), push it to ECR, write the instance's compose file (Postgres + API) and logins via SSM, restart. `--rollback` goes back to the saved SQLite tag |
+| `release.sh` | Release an image that is already in ECR (what CI runs): rehearsal on a copy of the database, backup, switch, automatic roll back. `--rehearse` stops after the rehearsal |
+| `instance-release.sh` | The part of `release.sh` that runs on the instance |
 | `reset-demo.sh` | Asks first, then drops and recreates the `cuentas` database (migrations and seeds run again) and deletes the Pey charge items in DynamoDB |
 | `.demo.env` | `DEMO_USUARIO`, `DEMO_CLAVE` (demo tallerista) and `ADMIN_CLAVE` (Amanda's admin login), generated locally, git-ignored, never printed |
 | `.last-good-tag` | The last image tag that ran with SQLite, for `deploy.sh --rollback`; git-ignored |
@@ -53,7 +56,35 @@ The systemd unit `pagacontufoto.service` keeps retrying every 60 s until the ima
 
 API environment on the instance: `DATABASE_URL` (from `api-db.env`), `SEED=1`, `DEMO_USUARIO`, `DEMO_CLAVE`, `ADMIN_CLAVE`, `PEY_MODE` and `PEY_AMOUNT_OVERRIDE` (from `mode.env`), `PEY_SECRET_ID`, `PEY_EVENTS_TABLE`, `AWS_REGION`, `CURRENT_PERIOD=2026-12`, `PORT=8080`. Optional: `PEY_RECONCILE_EVERY` (seconds between checks of pending CoDi charges with Pey; default 60, `0` turns it off).
 
+## Continuous deployment
+
+Each push to `main` runs CI (`.github/workflows/ci.yml`). When `rust` (fmt, clippy, tests, OpenAPI) and `docker` pass, the `deploy` job:
+
+1. Assumes `pagacontufoto-deploy` through GitHub OIDC. There are no AWS keys in GitHub. The repository uses GitHub's immutable OIDC subjects, so the role trusts `repo:cuentas-conmigo@356727576/database@1458233837:environment:production`, which includes the owner and repository IDs. A new repository with the same name can't use the role. After renaming or transferring this one, update `github_oidc_subject_prefix` in `variables.tf` with the `sub_claim_prefix` from `gh api repos/OWNER/REPO/actions/oidc/customization/sub`, then apply.
+2. Builds the arm64 image and pushes it to ECR as `<UTC timestamp>` and `latest`.
+3. Runs `infra/release.sh` with that image. On the instance:
+   - **Rehearsal:** restores a fresh dump into a scratch database `cuentas_ensayo` and starts the new image against it, with the production environment and reconciliation off, on `127.0.0.1:18080`. If `/v1/salud` doesn't answer within two minutes, the job fails and production is not touched.
+   - **Backup:** `pg_dump` to `/var/lib/pagacontufoto/cuentas-<stamp>.dump` (mode 600).
+   - **Switch:** points the compose file at the new image and runs `start.sh`.
+   - **Check:** if the new API doesn't answer within two minutes, the previous image comes back. When the new image already ran migrations, the backup is restored first, because the previous image refuses to start on a newer schema.
+4. Checks `/v1/salud` through CloudFront.
+
+A deploy only swaps the image. Changes to the compose file, the env files or the instance still go through `infra/deploy.sh` from a laptop.
+
+The repository is public, and so are its Actions logs: the release prints steps, tags, migration numbers and file names only. API logs from a failed rehearsal or switch go to `/var/lib/pagacontufoto/release-<stamp>*.log` on the instance.
+
+The `production` environment in GitHub only accepts `main`, and holds these variables: `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN`, `ECR_REPOSITORY_URL`, `INSTANCE_ID` and `API_URL` (all from `tofu output`).
+
+To try an image on a copy of the database without touching the live API, or to release one by hand:
+
+```bash
+infra/release.sh --rehearse "$(cd infra && tofu output -raw ecr_repository_url):<tag>"
+infra/release.sh "$(cd infra && tofu output -raw ecr_repository_url):<tag>"
+```
+
 ## Roll back
+
+To go back to an earlier Postgres image, release its tag with `infra/release.sh` (see above). If that image is older than a migration already applied, it won't start, so restore the backup taken before that migration first.
 
 Before each deploy, `deploy.sh` saves the running tag in `.last-good-tag` if that deploy still used SQLite. To go back to it (SQLite compose, the old `cuentas.db` untouched in `/var/lib/pagacontufoto/data`):
 
@@ -71,7 +102,7 @@ aws ssm send-command --profile personal --region mx-central-1 \
   --parameters 'commands=["cd /opt/pagacontufoto && docker compose exec -T postgres pg_dump -U cuentas -d cuentas -Fc > /var/lib/pagacontufoto/cuentas-$(date -u +%Y%m%d%H%M%S).dump"]'
 ```
 
-The dump stays on the instance's disk. For a full copy, take an EBS snapshot of the root volume (Console or `aws ec2 create-snapshot`).
+Each release takes one of these on its own. The dump stays on the instance's disk. For a full copy, take an EBS snapshot of the root volume (Console or `aws ec2 create-snapshot`).
 
 ## Reset the demo data
 
@@ -144,7 +175,6 @@ A budget `pagacontufoto-monthly` (US$30) emails when actual spend passes 80% or 
 
 ## Next steps
 
-- GitHub Actions deploys: needs an IAM OIDC provider and a deploy role, which were not created yet.
 - Use a deploy IAM role instead of root credentials for the `personal` profile.
 
 ## Teardown

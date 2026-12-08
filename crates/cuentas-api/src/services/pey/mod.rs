@@ -33,22 +33,23 @@ pub struct ChargeRequest {
 pub struct BankAccount {
 	/// Pey's id; pass it as `bankAccountId` when creating a CoDi QR or push.
 	pub id: String,
-	/// The CLABE (18 digits). The backend stores it; the app never sees it whole.
-	pub clabe: String,
 	/// `PENDING`, `PROCESSING`, `ACTIVE` or `ERROR`. Only `ACTIVE` receives payments.
 	pub status: String,
 	/// Why the registration failed, when `status` is `ERROR`.
 	pub error_message: Option<String>,
 }
 
-/// What the backend sends to register a bank account with Pey (`POST /bank-account`).
-///
-/// PENDIENTE DE CONFIRMAR con Pey: los campos exactos del cuerpo. La referencia
-/// interactiva no muestra el esquema; estos campos son los del tipo Bank Account
-/// documentado (`clabe`, `name`, `alias`, `entity`, `taxId`). Antes de ir a producción,
-/// el equipo debe verificarlos en <https://docs.pey.mx/en/docs/api/register-bank-account/>
-/// y confirmar además qué valor de `entity` lleva una cuenta del DIF y si `taxId` (RFC)
-/// es obligatorio.
+/// Who owns a bank account, as Pey's `entity` field names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HolderKind {
+	Person,
+	Business,
+}
+
+/// What the backend sends to register a bank account with Pey (`POST /bank-account`,
+/// <https://docs.pey.mx/en/docs/api/register-bank-account/>). Pey requires `alias`, `name`,
+/// `clabe` and `entity`; `taxId` is optional.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterBankAccount {
@@ -56,15 +57,29 @@ pub struct RegisterBankAccount {
 	pub clabe: String,
 	/// Legal full name of the account holder, as the bank has it.
 	pub name: String,
-	/// Short name to recognize the account.
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub alias: Option<String>,
-	/// `BUSINESS` or `PERSON`.
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub entity: Option<String>,
-	/// RFC of the holder, only if Pey asks for it.
+	/// Short name to recognize the account in Pey; never empty.
+	pub alias: String,
+	pub entity: HolderKind,
+	/// RFC of the holder: 13 characters for a person, 12 for a business.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tax_id: Option<String>,
+}
+
+impl RegisterBankAccount {
+	/// An instructor's own account. Without an alias, the holder's name stands in for it.
+	pub fn personal(clabe: String, name: String, alias: Option<String>) -> Self {
+		let alias = alias
+			.map(|alias| alias.trim().to_string())
+			.filter(|alias| !alias.is_empty())
+			.unwrap_or_else(|| name.clone());
+		Self {
+			clabe,
+			name,
+			alias,
+			entity: HolderKind::Person,
+			tax_id: None,
+		}
+	}
 }
 
 /// A CoDi QR created by Pey.

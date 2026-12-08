@@ -16,6 +16,11 @@ output "instance_id" {
   value = aws_instance.api.id
 }
 
+output "deploy_role_arn" {
+  description = "Role the GitHub Actions deploy job assumes (environment variable AWS_DEPLOY_ROLE_ARN)."
+  value       = aws_iam_role.deploy.arn
+}
+
 output "pey_events_table" {
   value = aws_dynamodb_table.pey_events.name
 }

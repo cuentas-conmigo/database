@@ -121,22 +121,14 @@ pub(super) async fn guardar_clabe(
 	if titular.is_empty() || titular.chars().count() > 80 {
 		return Err(AppError::bad_request("escribe el nombre del titular de la cuenta"));
 	}
-	let alias = body
-		.alias
-		.as_deref()
-		.map(str::trim)
-		.filter(|valor| !valor.is_empty())
-		.map(str::to_string);
 	let registrada = state
 		.payments
 		.pey
-		.register_bank_account(&RegisterBankAccount {
-			clabe: clabe.clone(),
-			name: titular.to_string(),
-			alias,
-			entity: None,
-			tax_id: None,
-		})
+		.register_bank_account(&RegisterBankAccount::personal(
+			clabe.clone(),
+			titular.to_string(),
+			body.alias,
+		))
 		.await
 		.map_err(|error| {
 			tracing::warn!(%error, "pey rejected the bank account");

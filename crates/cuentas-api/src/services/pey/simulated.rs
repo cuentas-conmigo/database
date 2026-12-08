@@ -77,7 +77,6 @@ impl PeyClient for SimulatedPey {
 				"demo-{}",
 				account.clabe.get(account.clabe.len().saturating_sub(4)..).unwrap_or("")
 			),
-			clabe: account.clabe.clone(),
 			status: "ACTIVE".to_string(),
 			error_message: None,
 		};

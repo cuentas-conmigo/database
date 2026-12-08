@@ -100,12 +100,13 @@ struct TransactionPage {
 	items: Vec<Transaction>,
 }
 
-/// A bank account as Pey returns it (ver <https://docs.pey.mx/docs/types/bank-account/>).
+/// The fields the backend reads from Pey's bank account (ver
+/// <https://docs.pey.mx/docs/types/bank-account/>). Registering answers only `id` and
+/// `codiStatus`; reading one answers the whole account.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BankAccountResponse {
 	id: String,
-	clabe: String,
 	codi_status: String,
 	error_message: Option<String>,
 }
@@ -114,7 +115,6 @@ impl From<BankAccountResponse> for BankAccount {
 	fn from(response: BankAccountResponse) -> Self {
 		Self {
 			id: response.id,
-			clabe: response.clabe,
 			status: response.codi_status,
 			error_message: response.error_message,
 		}

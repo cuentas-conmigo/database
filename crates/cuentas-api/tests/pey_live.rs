@@ -1,5 +1,5 @@
-//! Live mode against a fake Pey server: request shape, Bearer key, MXN 1 override and the status
-//! read that settles a payment when no webhook arrives.
+//! Live mode against a fake Pey server: request shape, Bearer key, MXN 1 override, the status
+//! read that settles a payment when no webhook arrives, and bank account registration.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,13 +10,14 @@ use serde_json::{Value, json};
 use cuentas_api::services;
 use cuentas_api::services::cobros::{Method, NewPayment, PaymentService};
 use cuentas_api::services::eventos::MemoryEvents;
-use cuentas_api::services::pey::{LivePey, PeyCredentials};
+use cuentas_api::services::pey::{LivePey, PeyClient, PeyCredentials, RegisterBankAccount};
 
 #[derive(Default)]
 struct Seen {
 	qr_body: Option<Value>,
 	authorization: Option<String>,
 	status_reads: usize,
+	bank_account_body: Option<Value>,
 }
 
 async fn fake_pey(seen: Arc<Mutex<Seen>>) -> String {
@@ -44,6 +45,24 @@ async fn fake_pey(seen: Arc<Mutex<Seen>>) -> String {
 				web::get().to(|seen: web::Data<Arc<Mutex<Seen>>>| async move {
 					seen.lock().unwrap().status_reads += 1;
 					HttpResponse::Ok().json(json!({ "items": [{ "status": "PAID", "datePaid": 1795000000 }] }))
+				}),
+			)
+			.route(
+				"/bank-account",
+				web::post().to(|body: web::Json<Value>, seen: web::Data<Arc<Mutex<Seen>>>| async move {
+					let body = body.into_inner();
+					let filled = |field: &str| body[field].as_str().is_some_and(|value| !value.is_empty());
+					let complete = filled("alias")
+						&& filled("name")
+						&& filled("clabe")
+						&& matches!(body["entity"].as_str(), Some("PERSON" | "BUSINESS"));
+					seen.lock().unwrap().bank_account_body = Some(body);
+					if !complete {
+						return HttpResponse::BadRequest().json(json!({
+							"error": { "type": "INCOMPLETE_PARAMETERS", "message": "alias, name, clabe and entity are required" }
+						}));
+					}
+					HttpResponse::Ok().json(json!({ "id": "01JFZ8Q2V7N4K3M5P6R8S9T0W1", "codiStatus": "PENDING" }))
 				}),
 			)
 	})
@@ -124,4 +143,31 @@ async fn live_mode_creates_a_real_shaped_charge_and_reads_its_status() {
 	assert!(paid.is_paid());
 	assert_eq!(paid.row.pagado_en.as_deref(), Some("2026-11-18 11:06:40"));
 	assert_eq!(seen.lock().unwrap().status_reads, 1);
+}
+
+#[actix_web::test]
+async fn registers_a_bank_account_with_the_fields_pey_requires() {
+	let seen = Arc::new(Mutex::new(Seen::default()));
+	let base_url = fake_pey(seen.clone()).await;
+	let pey = LivePey::new(base_url, PeyCredentials::parse("test-key").unwrap()).unwrap();
+
+	let registered = pey
+		.register_bank_account(&RegisterBankAccount::personal(
+			"012180015826225713".into(),
+			"María González".into(),
+			Some("  ".into()),
+		))
+		.await
+		.expect("Pey accepts the account");
+
+	assert_eq!(registered.id, "01JFZ8Q2V7N4K3M5P6R8S9T0W1");
+	assert_eq!(registered.status, "PENDING");
+	assert!(registered.error_message.is_none());
+	let body = seen.lock().unwrap().bank_account_body.clone().unwrap();
+	assert_eq!(body["entity"], "PERSON");
+	assert_eq!(
+		body["alias"], "María González",
+		"a blank alias falls back to the holder's name"
+	);
+	assert!(body.get("taxId").is_none());
 }
