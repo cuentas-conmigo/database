@@ -28,3 +28,8 @@ output "pey_events_table" {
 output "pey_secret_id" {
   value = aws_secretsmanager_secret.pey.name
 }
+
+output "api_log_group" {
+  description = "CloudWatch log group with the API's logs."
+  value       = aws_cloudwatch_log_group.api.name
+}

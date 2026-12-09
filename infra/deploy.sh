@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Deploys the API to the instance through SSM.
 #
-#   ./deploy.sh [TAG]        build the image (arm64) from the repo root, push it to ECR and run it with Postgres
-#   ./deploy.sh --rollback   run the tag saved in .last-good-tag again, with the SQLite compose it used before
+#   ./deploy.sh [TAG]          build the image (arm64) from the repo root, push it to ECR and run it with Postgres
+#   ./deploy.sh --compose-only rewrite the compose file and env files for the image already running, then restart;
+#                              nothing is built, so the running code stays what CI released
+#   ./deploy.sh --rollback     run the tag saved in .last-good-tag again, with the SQLite compose it used before
 #
 # Postgres keeps its data in /var/lib/pagacontufoto/pg. Its password is generated on the instance the first time
 # (/etc/pagacontufoto/db.env, root-only) and never leaves it. The old SQLite file in /var/lib/pagacontufoto/data is
@@ -17,10 +19,10 @@ DEMO_ENV="$HERE/.demo.env"
 LAST_GOOD="$HERE/.last-good-tag"
 
 MODE=deploy
-if [ "${1:-}" = "--rollback" ]; then
-  MODE=rollback
-  shift
-fi
+case "${1:-}" in
+  --rollback) MODE=rollback; shift ;;
+  --compose-only) MODE=compose; shift ;;
+esac
 TAG="${1:-$(date -u +%Y%m%d%H%M%S)}"
 
 cd "$HERE"
@@ -29,6 +31,7 @@ INSTANCE_ID="$(tofu output -raw instance_id)"
 PEY_EVENTS_TABLE="$(tofu output -raw pey_events_table)"
 PEY_SECRET_ID="$(tofu output -raw pey_secret_id)"
 API_URL="$(tofu output -raw api_url)"
+LOG_GROUP="$(tofu output -raw api_log_group)"
 REGISTRY="${REPO_URL%%/*}"
 
 random_secret() {
@@ -83,6 +86,7 @@ YAML
 }
 
 # Postgres next to the API. DATABASE_URL comes from /etc/pagacontufoto/api-db.env, written on the instance.
+# The API logs JSON lines to CloudWatch; non-blocking, so a CloudWatch hiccup never stalls a request.
 compose_postgres() {
   cat <<YAML
 services:
@@ -117,7 +121,15 @@ services:
       AWS_REGION: "$REGION"
       CURRENT_PERIOD: "2026-12"
       PORT: "8080"
-      RUST_LOG: "info"
+      RUST_LOG: "info,sqlx=warn"
+      LOG_FORMAT: "json"
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: "$REGION"
+        awslogs-group: "$LOG_GROUP"
+        mode: non-blocking
+        max-buffer-size: 4m
 YAML
 }
 
@@ -163,12 +175,21 @@ if [ "$RUNNING_KIND" = sqlite ] && [ -n "$RUNNING_TAG" ]; then
   echo "Saved $RUNNING_TAG as the rollback tag."
 fi
 
-aws ecr get-login-password --profile "$PROFILE" --region "$REGION" |
-  docker login --username AWS --password-stdin "$REGISTRY"
+if [ "$MODE" = compose ]; then
+  if [ "$RUNNING_KIND" != postgres ] || [ -z "$RUNNING_TAG" ]; then
+    echo "The instance does not run the Postgres compose; run ./deploy.sh without --compose-only." >&2
+    exit 1
+  fi
+  TAG="$RUNNING_TAG"
+  echo "Keeping the running image $TAG."
+else
+  aws ecr get-login-password --profile "$PROFILE" --region "$REGION" |
+    docker login --username AWS --password-stdin "$REGISTRY"
 
-docker build --platform linux/arm64 -t "$REPO_URL:$TAG" -t "$REPO_URL:latest" "$ROOT"
-docker push "$REPO_URL:$TAG"
-docker push "$REPO_URL:latest"
+  docker build --platform linux/arm64 -t "$REPO_URL:$TAG" -t "$REPO_URL:latest" "$ROOT"
+  docker push "$REPO_URL:$TAG"
+  docker push "$REPO_URL:latest"
+fi
 
 COMPOSE="$(compose_postgres "$TAG")"
 COMPOSE_B64="$(printf '%s\n' "$COMPOSE" | base64 | tr -d '\n')"

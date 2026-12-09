@@ -33,9 +33,20 @@ variable "github_oidc_subject_prefix" {
 }
 
 variable "budget_email" {
-  description = "Address that receives the monthly budget alerts."
+  description = "Address that receives the monthly budget alerts. Set it in terraform.tfvars, which git ignores, so it stays out of the public repository."
   type        = string
-  default     = "aguilablanca325@gmail.com"
+}
+
+variable "alert_email" {
+  description = "Address that receives the API's alarms. Empty means budget_email."
+  type        = string
+  default     = null
+}
+
+variable "log_retention_days" {
+  description = "Days CloudWatch keeps the API's logs."
+  type        = number
+  default     = 30
 }
 
 variable "budget_usd" {

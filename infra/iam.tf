@@ -54,6 +54,11 @@ data "aws_iam_policy_document" "api" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.pey.arn]
   }
+  statement {
+    sid       = "ApiLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.api.arn}:*"]
+  }
 }
 
 resource "aws_iam_role_policy" "api" {

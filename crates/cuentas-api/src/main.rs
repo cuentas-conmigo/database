@@ -1,14 +1,14 @@
+use actix_web::middleware::from_fn;
 use actix_web::{App, HttpServer, web};
+use cuentas_api::middleware::{auth, request_log};
 use cuentas_api::services::cobros::reconcile_forever;
-use cuentas_api::{app, config::Config, middleware::auth, routes};
+use cuentas_api::{app, config::Config, logs, routes};
 
 // Durante el desarrollo, Actix recomienda recargar con:
 // watchexec -e rs -r cargo run
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-	tracing_subscriber::fmt()
-		.with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
-		.init();
+	logs::init();
 	let config = Config::from_env();
 	let shared = app::build(&config)
 		.await
@@ -33,6 +33,7 @@ async fn main() -> std::io::Result<()> {
 			.app_data(api.clone())
 			.wrap(auth::ControlAcceso)
 			.wrap(app::cors())
+			.wrap(from_fn(request_log::log_requests))
 			.configure(routes::config)
 	})
 	.bind(direccion)?
