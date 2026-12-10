@@ -35,4 +35,7 @@ pub struct NewAccountBody {
 	pub workshop: String,
 	/// Monthly fee in MXN.
 	pub monthly_fee: i32,
+	/// Annual inscription in MXN; 0 means none. App versions that don't send it get 125.
+	#[serde(default)]
+	pub enrollment_fee: Option<i32>,
 }

@@ -285,6 +285,9 @@ async fn a_helper_payment_is_a_push_to_the_helper_and_settles() {
 	let (_, settled) = call(&app, get(&format!("/v1/pagos/{id}"))).await;
 	assert_eq!(settled["status"], "paid");
 
-	let (status, _) = call(&app, post("/v1/pagos/cobrar").set_json(body(&ana))).await;
+	// Ana already paid December in the seed data, so a typed amount reaches the helper check.
+	let mut without_helper = body(&ana);
+	without_helper["optionId"] = json!("custom");
+	let (status, _) = call(&app, post("/v1/pagos/cobrar").set_json(without_helper)).await;
 	assert_eq!(status, StatusCode::BAD_REQUEST);
 }

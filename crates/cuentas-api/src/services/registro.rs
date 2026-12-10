@@ -15,6 +15,7 @@ pub struct Registro<'a> {
 	pub oficio: &'a str,
 	pub taller: &'a str,
 	pub cuota: i32,
+	pub inscripcion: i32,
 }
 
 #[derive(Debug)]
@@ -64,6 +65,9 @@ pub async fn registrar(db: &DatabaseConnection, registro: Registro<'_>) -> Resul
 	if !(1..=100_000).contains(&registro.cuota) {
 		return Err(RegistroError::Invalid("la cuota mensual debe ser mayor que 0".into()));
 	}
+	if !(0..=100_000).contains(&registro.inscripcion) {
+		return Err(RegistroError::Invalid("la inscripción debe ser 0 o más".into()));
+	}
 	let hash = crate::middleware::auth::hash_clave(clave)?;
 
 	let txn = db.begin().await?;
@@ -90,8 +94,14 @@ pub async fn registrar(db: &DatabaseConnection, registro: Registro<'_>) -> Resul
 	let taller_id: i32 = txn
 		.query_one_raw(Statement::from_sql_and_values(
 			DbBackend::Postgres,
-			"INSERT INTO talleres (tallerista_id, nombre, cuota_mensual_mxn) VALUES ($1, $2, $3) RETURNING id",
-			[id.into(), taller.into(), registro.cuota.into()],
+			"INSERT INTO talleres (tallerista_id, nombre, cuota_mensual_mxn, inscripcion_mxn)
+			 VALUES ($1, $2, $3, $4) RETURNING id",
+			[
+				id.into(),
+				taller.into(),
+				registro.cuota.into(),
+				registro.inscripcion.into(),
+			],
 		))
 		.await?
 		.ok_or_else(|| DbErr::Custom("no se pudo crear el taller".to_owned()))?

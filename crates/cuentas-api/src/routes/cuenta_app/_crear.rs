@@ -31,6 +31,7 @@ pub(super) async fn crear_cuenta(
 		oficio: &body.trade,
 		taller: &body.workshop,
 		cuota: body.monthly_fee,
+		inscripcion: body.enrollment_fee.unwrap_or(crate::services::INSCRIPCION_ANUAL_MXN),
 	};
 	let nueva = registrar(&conn, registro).await.map_err(|error| match error {
 		RegistroError::Taken => AppError::username_taken(),

@@ -12,6 +12,7 @@ mod _codigo_cambiar;
 mod _codigo_ver;
 mod _crear;
 mod _cuota_navegador;
+mod _cuotas;
 mod _inscribir_alumno;
 mod _listar;
 mod _solicitudes;
@@ -41,6 +42,7 @@ use _codigo_cambiar::cambiar_codigo;
 use _codigo_ver::ver_codigo;
 use _crear::crear_taller;
 use _cuota_navegador::taller_cuota_navegador;
+use _cuotas::cuotas_del_taller;
 use _inscribir_alumno::inscribir_alumno;
 use _listar::listar_talleres;
 use _solicitudes::solicitudes;
@@ -61,6 +63,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 			.service(ver_taller)
 			.service(alumnos_del_taller)
 			.service(cobros_del_taller)
+			.service(cuotas_del_taller)
 			.service(solicitudes)
 			.service(ver_codigo)
 			.service(cambiar_codigo)
@@ -156,6 +159,7 @@ pub(crate) struct CuotaDireccion {
 	_ver::ver_taller,
 	_alumnos::alumnos_del_taller,
 	_cobros::cobros_del_taller,
+	_cuotas::cuotas_del_taller,
 	_solicitudes::solicitudes,
 	_codigo_ver::ver_codigo,
 	_codigo_cambiar::cambiar_codigo,

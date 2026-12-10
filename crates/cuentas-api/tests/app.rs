@@ -249,7 +249,7 @@ async fn a_qr_payment_turns_paid_and_updates_the_roster() {
 	.await;
 	assert_eq!(
 		options[0],
-		json!({ "id": "monthly-2026-12", "label": "Diciembre", "detail": "Mensualidad", "amount": 130 })
+		json!({ "id": "monthly-2026-12", "label": "Diciembre", "detail": "Mensualidad", "amount": 130, "paid": false })
 	);
 
 	let rosa = student_id(&app, &workshop, "Rosa Martínez").await;
@@ -609,7 +609,9 @@ async fn only_approved_accounts_start_codi_charges_when_pey_is_live() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::OK);
-	let (status, _) = call(&app, charge("qr")).await;
+	// Rosa paid December in cash above, so the approved account charges someone else.
+	let carmen = student_id(&app, &workshop, "Carmen Ortiz").await;
+	let (status, _) = charge_for(&app, &workshop, &carmen, "monthly-2026-12", "qr").await;
 	assert_eq!(status, StatusCode::CREATED);
 }
 
@@ -626,6 +628,177 @@ async fn the_openapi_document_is_not_served_but_lists_the_contract() {
 	assert_eq!(doc["info"]["title"], "Cuentas API");
 	assert!(doc["paths"]["/v1/pagos/cobrar"]["post"].is_object());
 	assert!(doc["paths"]["/v1/talleres/{id}/alumnos"]["get"].is_object());
+}
+
+/// The options for one student, as `(id, paid)`.
+async fn options_for<B: MessageBody>(
+	app: &impl Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+	workshop: &str,
+	student: &str,
+	login: (&'static str, String),
+) -> Vec<(String, bool)> {
+	let (status, options) = call(
+		app,
+		test::TestRequest::get()
+			.uri(&format!("/v1/talleres/{workshop}/cobros?alumno={student}"))
+			.insert_header(login),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{options}");
+	options
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|option| {
+			(
+				option["id"].as_str().unwrap().to_string(),
+				option["paid"].as_bool().unwrap(),
+			)
+		})
+		.collect()
+}
+
+async fn charge_for<B: MessageBody>(
+	app: &impl Service<actix_http::Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
+	workshop: &str,
+	student: &str,
+	option: &str,
+	method: &str,
+) -> (StatusCode, Value) {
+	call(
+		app,
+		test::TestRequest::post()
+			.uri("/v1/pagos/cobrar")
+			.insert_header(auth())
+			.set_json(json!({
+					"workshopId": workshop, "studentId": student, "optionId": option,
+					"method": method, "amount": 50, "concept": "Cobro"
+			})),
+	)
+	.await
+}
+
+#[actix_web::test]
+async fn a_paid_month_or_inscription_is_marked_and_not_charged_again() {
+	let (_, app) = setup().await;
+	let workshop = workshop_id(&app).await;
+	let carmen = student_id(&app, &workshop, "Carmen Ortiz").await;
+	let rosa = student_id(&app, &workshop, "Rosa Martínez").await;
+	let unpaid = vec![
+		("monthly-2026-12".to_string(), false),
+		("extra-anual-2026".to_string(), false),
+	];
+	assert_eq!(options_for(&app, &workshop, &carmen, auth()).await, unpaid);
+
+	let (status, paid) = charge_for(&app, &workshop, &carmen, "monthly-2026-12", "cash").await;
+	assert_eq!((status, paid["status"].as_str()), (StatusCode::CREATED, Some("paid")));
+	for method in ["qr", "cash"] {
+		let (status, refused) = charge_for(&app, &workshop, &carmen, "monthly-2026-12", method).await;
+		assert_eq!(
+			(status, refused["code"].as_str()),
+			(StatusCode::CONFLICT, Some("already-paid")),
+			"{method}"
+		);
+	}
+	let (status, _) = charge_for(&app, &workshop, &carmen, "custom", "cash").await;
+	assert_eq!(status, StatusCode::CREATED, "a typed amount is never already paid");
+
+	let (status, _) = charge_for(&app, &workshop, &carmen, "extra-anual-2026", "cash").await;
+	assert_eq!(status, StatusCode::CREATED);
+	let (status, _) = charge_for(&app, &workshop, &carmen, "extra-anual-2026", "qr").await;
+	assert_eq!(status, StatusCode::CONFLICT);
+
+	assert_eq!(
+		options_for(&app, &workshop, &carmen, auth()).await,
+		vec![
+			("monthly-2026-12".to_string(), true),
+			("extra-anual-2026".to_string(), true)
+		]
+	);
+	assert_eq!(options_for(&app, &workshop, &rosa, auth()).await, unpaid);
+}
+
+#[actix_web::test]
+async fn each_workshop_sets_its_own_fees() {
+	let (_harness, app) = setup().await;
+	let lupita = || ("Authorization", basic("lupita", "barro-2026"));
+	let mut account = new_account("lupita");
+	account["enrollmentFee"] = json!(200);
+	let (status, session) = call(&app, test::TestRequest::post().uri("/v1/cuenta").set_json(account)).await;
+	assert_eq!(status, StatusCode::CREATED, "{session}");
+	let workshop = session["workshopId"].as_str().unwrap().to_string();
+	let read = |login: (&'static str, String)| {
+		test::TestRequest::get()
+			.uri(&format!("/v1/talleres/{workshop}"))
+			.insert_header(login)
+	};
+	let (_, details) = call(&app, read(lupita())).await;
+	assert_eq!(
+		(details["monthlyFee"].as_i64(), details["enrollmentFee"].as_i64()),
+		(Some(150), Some(200))
+	);
+
+	let (status, older_app) = call(
+		&app,
+		test::TestRequest::post()
+			.uri("/v1/cuenta")
+			.set_json(new_account("lupe2")),
+	)
+	.await;
+	assert_eq!(status, StatusCode::CREATED);
+	let (_, details) = call(
+		&app,
+		test::TestRequest::get()
+			.uri(&format!("/v1/talleres/{}", older_app["workshopId"].as_str().unwrap()))
+			.insert_header(("Authorization", basic("lupe2", "barro-2026"))),
+	)
+	.await;
+	assert_eq!(
+		details["enrollmentFee"], 125,
+		"an app that sends no inscription keeps the old one"
+	);
+
+	let change = |fees: Value, login: (&'static str, String)| {
+		test::TestRequest::put()
+			.uri(&format!("/v1/talleres/{workshop}/cuotas"))
+			.insert_header(login)
+			.set_json(fees)
+	};
+	let (status, updated) = call(&app, change(json!({ "monthlyFee": 180, "enrollmentFee": 0 }), lupita())).await;
+	assert_eq!(status, StatusCode::OK, "{updated}");
+	assert_eq!(
+		(updated["monthlyFee"].as_i64(), updated["enrollmentFee"].as_i64()),
+		(Some(180), Some(0))
+	);
+	let (_, options) = call(
+		&app,
+		test::TestRequest::get()
+			.uri(&format!("/v1/talleres/{workshop}/cobros"))
+			.insert_header(lupita()),
+	)
+	.await;
+	assert_eq!(
+		options.as_array().unwrap().len(),
+		1,
+		"no inscription to offer: {options}"
+	);
+	assert_eq!(options[0]["amount"], 180);
+
+	for fees in [
+		json!({ "monthlyFee": 0, "enrollmentFee": 100 }),
+		json!({ "monthlyFee": 100, "enrollmentFee": -1 }),
+	] {
+		let (status, _) = call(&app, change(fees, lupita())).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+	}
+	let (status, _) = call(&app, change(json!({ "monthlyFee": 1, "enrollmentFee": 1 }), auth())).await;
+	assert_eq!(
+		status,
+		StatusCode::NOT_FOUND,
+		"only the workshop's own instructor changes its fees"
+	);
+	let (_, details) = call(&app, read(lupita())).await;
+	assert_eq!(details["monthlyFee"], 180);
 }
 
 fn new_account(usuario: &str) -> Value {

@@ -1,8 +1,40 @@
 //! Talleres, horarios y cuotas de la cuenta.
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
+use sea_orm::{
+	ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Set, Statement, TransactionTrait,
+};
 
 use super::*;
+use crate::models::entities::{cambio_cuota, taller};
+
+/// Sets a workshop's monthly fee and annual inscription from the app. A new monthly fee is
+/// recorded in `cambios_cuota`, as the admin pages do.
+pub async fn cambiar_cuotas_taller(
+	db: &DatabaseConnection,
+	actual: taller::Model,
+	mensual: i32,
+	inscripcion: i32,
+) -> Result<taller::Model, DbErr> {
+	let anterior = actual.cuota_mensual_mxn;
+	let txn = db.begin().await?;
+	let mut cambio: taller::ActiveModel = actual.into();
+	cambio.cuota_mensual_mxn = Set(mensual);
+	cambio.inscripcion_mxn = Set(inscripcion);
+	let actualizado = cambio.update(&txn).await?;
+	if anterior != mensual {
+		cambio_cuota::ActiveModel {
+			taller_id: Set(actualizado.id),
+			cuota_anterior_mxn: Set(Some(anterior)),
+			cuota_nueva_mxn: Set(mensual),
+			vigente_desde: Set(ahora(&txn).await?),
+			..Default::default()
+		}
+		.insert(&txn)
+		.await?;
+	}
+	txn.commit().await?;
+	Ok(actualizado)
+}
 
 pub async fn guardar_taller_cuenta(
 	db: &DatabaseConnection,

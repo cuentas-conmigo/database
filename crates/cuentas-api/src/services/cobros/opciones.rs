@@ -67,22 +67,24 @@ fn year(period: &str) -> &str {
 }
 
 /// The workshop's charges for the period, at most three so "Otro monto" fits as the fourth.
+/// The annual inscription is left out when the workshop charges none.
 pub fn options_for(workshop: &taller::Model, period: &str) -> Vec<ChargeOption> {
 	let month = month_name(period).unwrap_or("Mensualidad");
-	vec![
-		ChargeOption {
-			id: format!("monthly-{period}"),
-			label: month.to_string(),
-			detail: "Mensualidad".to_string(),
-			amount: workshop.cuota_mensual_mxn,
-		},
-		ChargeOption {
+	let mut options = vec![ChargeOption {
+		id: format!("monthly-{period}"),
+		label: month.to_string(),
+		detail: "Mensualidad".to_string(),
+		amount: workshop.cuota_mensual_mxn,
+	}];
+	if workshop.inscripcion_mxn > 0 {
+		options.push(ChargeOption {
 			id: format!("{ANNUAL_ID}-{}", year(period)),
 			label: "Inscripción anual".to_string(),
 			detail: "Una vez al año".to_string(),
-			amount: crate::services::INSCRIPCION_ANUAL_MXN,
-		},
-	]
+			amount: workshop.inscripcion_mxn,
+		});
+	}
+	options
 }
 
 /// Turns an option id (or `custom` with a typed amount) into a charge.
@@ -128,8 +130,30 @@ mod tests {
 			tallerista_id: 3,
 			nombre: "Taller de tejido".into(),
 			cuota_mensual_mxn: 130,
+			inscripcion_mxn: 125,
 			activo: 1,
 		}
+	}
+
+	#[test]
+	fn the_inscription_is_the_workshops_own_and_zero_leaves_it_out() {
+		let own = taller::Model {
+			inscripcion_mxn: 200,
+			..tejido()
+		};
+		assert_eq!(options_for(&own, "2026-12")[1].amount, 200);
+		let charge = resolve(&own, "2026-12", "extra-anual-2026", 0.0).expect("inscription");
+		assert_eq!(
+			(charge.kind, charge.amount, charge.periodo.as_str()),
+			(ChargeKind::Annual, 200, "2026")
+		);
+
+		let none = taller::Model {
+			inscripcion_mxn: 0,
+			..tejido()
+		};
+		assert_eq!(options_for(&none, "2026-12").len(), 1);
+		assert!(resolve(&none, "2026-12", "extra-anual-2026", 0.0).is_none());
 	}
 
 	#[test]

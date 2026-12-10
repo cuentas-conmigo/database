@@ -8,7 +8,9 @@ mod opciones;
 use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+	ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
 
 use crate::models::entities::{pago, taller};
 use crate::services::clabe::cuenta_activa_para_cobro;
@@ -84,6 +86,8 @@ pub enum PaymentError {
 	/// The account has no ACTIVE bank account to receive CoDi payments: the tallerista
 	/// has not saved a CLABE yet, or Pey has not activated it with Banxico. Cash still works.
 	NoBankAccount,
+	/// The student already paid this month's fee in the workshop, or this year's inscription.
+	AlreadyPaid,
 	Pey(PeyError),
 	Db(DbErr),
 	Events(EventsError),
@@ -151,6 +155,25 @@ impl PaymentService {
 			.collect()
 	}
 
+	/// Ids of the workshop's charge options that this student already paid.
+	pub async fn paid_options(
+		&self,
+		conn: &DatabaseConnection,
+		workshop: &taller::Model,
+		student_id: i32,
+	) -> Result<Vec<String>, DbErr> {
+		let mut paid = Vec::new();
+		for option in options_for(workshop, &self.period) {
+			let Some(charge) = resolve(workshop, &self.period, &option.id, 0.0) else {
+				continue;
+			};
+			if already_paid(conn, workshop, student_id, &charge).await? {
+				paid.push(option.id);
+			}
+		}
+		Ok(paid)
+	}
+
 	/// Workshop owned by this tallerista.
 	pub async fn workshop(
 		&self,
@@ -167,6 +190,11 @@ impl PaymentService {
 
 	pub async fn start(&self, conn: &DatabaseConnection, input: NewPayment) -> Result<Payment, PaymentError> {
 		let workshop = self.workshop(conn, input.tallerista_id, input.workshop_id).await?;
+		let mut charge = resolve(&workshop, &self.period, &input.option_id, input.amount)
+			.ok_or(PaymentError::Invalid("unknown charge option"))?;
+		if already_paid(conn, &workshop, input.student_id, &charge).await? {
+			return Err(PaymentError::AlreadyPaid);
+		}
 		if self.approval_required
 			&& input.method != Method::Cash
 			&& !aprobacion::is_approved(conn, input.tallerista_id).await?
@@ -189,8 +217,6 @@ impl PaymentService {
 			.one(conn)
 			.await?
 			.ok_or(PaymentError::NotFound)?;
-		let mut charge = resolve(&workshop, &self.period, &input.option_id, input.amount)
-			.ok_or(PaymentError::Invalid("unknown charge option"))?;
 		charge.amount = self.charged(charge.amount);
 		let helper_phone = if input.method == Method::Helper {
 			Some(
@@ -430,6 +456,28 @@ async fn mark_paid(
 	cambio.tipo_evento = Set(Some(tipo_evento.to_string()));
 	cambio.pagado_en = Set(Some(fecha_texto(paid_at)));
 	cambio.update(conn).await
+}
+
+/// Whether a paid row already covers this charge: the period's monthly fee in this workshop, or
+/// the year's inscription in any workshop (inscription rows carry no workshop in Amanda's
+/// schema). A custom amount never counts as paid.
+async fn already_paid(
+	conn: &DatabaseConnection,
+	workshop: &taller::Model,
+	student_id: i32,
+	charge: &Charge,
+) -> Result<bool, DbErr> {
+	let paid = pago::Entity::find()
+		.filter(pago::Column::AlumnoId.eq(student_id))
+		.filter(pago::Column::Tipo.eq(charge.tipo()))
+		.filter(pago::Column::Periodo.eq(charge.periodo.as_str()))
+		.filter(pago::Column::Estado.eq("pagado"));
+	let paid = match charge.kind {
+		ChargeKind::Custom => return Ok(false),
+		ChargeKind::Monthly => paid.filter(pago::Column::TallerId.eq(workshop.id)),
+		ChargeKind::Annual => paid,
+	};
+	Ok(paid.count(conn).await? > 0)
 }
 
 /// Students whose monthly fee for the period is paid in this workshop.

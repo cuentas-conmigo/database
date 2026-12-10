@@ -14,7 +14,19 @@ pub struct WorkshopDto {
 	pub instructor: String,
 	pub schedule: String,
 	pub monthly_fee: i32,
+	/// Annual inscription in MXN; 0 means the workshop charges none.
+	pub enrollment_fee: i32,
 	pub capacity: u32,
+}
+
+/// The workshop's two fees, as the instructor sets them in the app.
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkshopFeesBody {
+	/// Monthly fee in MXN, 1 to 100000.
+	pub monthly_fee: i32,
+	/// Annual inscription in MXN, 0 to 100000; 0 means none.
+	pub enrollment_fee: i32,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -39,15 +51,18 @@ pub struct ChargeOptionDto {
 	pub label: String,
 	pub detail: String,
 	pub amount: i32,
+	/// Whether the student named in `alumno` already paid it; always `false` without `alumno`.
+	pub paid: bool,
 }
 
-impl From<ChargeOption> for ChargeOptionDto {
-	fn from(option: ChargeOption) -> Self {
+impl ChargeOptionDto {
+	pub fn new(option: ChargeOption, paid: bool) -> Self {
 		Self {
 			id: option.id,
 			label: option.label,
 			detail: option.detail,
 			amount: option.amount,
+			paid,
 		}
 	}
 }

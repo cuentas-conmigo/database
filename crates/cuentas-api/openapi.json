@@ -56,13 +56,18 @@
           },
           "label": {
             "type": "string"
+          },
+          "paid": {
+            "description": "Whether the student named in `alumno` already paid it; always `false` without `alumno`.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "label",
           "detail",
-          "amount"
+          "amount",
+          "paid"
         ],
         "type": "object"
       },
@@ -138,6 +143,14 @@
           "clave": {
             "description": "6 to 100 characters.",
             "type": "string"
+          },
+          "enrollmentFee": {
+            "description": "Annual inscription in MXN; 0 means none. App versions that don't send it get 125.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "monthlyFee": {
             "description": "Monthly fee in MXN.",
@@ -472,6 +485,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "enrollmentFee": {
+            "description": "Annual inscription in MXN; 0 means the workshop charges none.",
+            "format": "int32",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
@@ -495,7 +513,28 @@
           "instructor",
           "schedule",
           "monthlyFee",
+          "enrollmentFee",
           "capacity"
+        ],
+        "type": "object"
+      },
+      "WorkshopFeesBody": {
+        "description": "The workshop's two fees, as the instructor sets them in the app.",
+        "properties": {
+          "enrollmentFee": {
+            "description": "Annual inscription in MXN, 0 to 100000; 0 means none.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "monthlyFee": {
+            "description": "Monthly fee in MXN, 1 to 100000.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "monthlyFee",
+          "enrollmentFee"
         ],
         "type": "object"
       }
@@ -1461,6 +1500,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Student id, to mark the options they already paid",
+            "in": "query",
+            "name": "alumno",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1503,7 +1551,7 @@
             "basic": []
           }
         ],
-        "summary": "What a student can be charged now; amounts follow `PEY_AMOUNT_OVERRIDE` when it is set.",
+        "summary": "What a student can be charged now; amounts follow `PEY_AMOUNT_OVERRIDE` when it is set. With\n`alumno`, each option says whether that student already paid it.",
         "tags": [
           "talleres"
         ]
@@ -1616,6 +1664,83 @@
           }
         ],
         "summary": "Replaces the enrollment code; the old one stops working at once.",
+        "tags": [
+          "talleres"
+        ]
+      }
+    },
+    "/v1/talleres/{id}/cuotas": {
+      "put": {
+        "operationId": "talleres_cuotas",
+        "parameters": [
+          {
+            "description": "Workshop id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkshopFeesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkshopDto"
+                }
+              }
+            },
+            "description": "The workshop with its new fees"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A fee out of range, in plain Spanish in `message`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Wrong or missing login"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not a workshop of this tallerista"
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          }
+        ],
+        "summary": "Sets the workshop's monthly fee and annual inscription. They apply to charges started from now on.",
         "tags": [
           "talleres"
         ]

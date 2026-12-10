@@ -13,5 +13,7 @@ pub use cuenta::{BankAccountDto, SaveBankAccountBody};
 pub use pagos::{NewPaymentBody, PaymentDto};
 pub use salud::HealthDto;
 pub use sesion::{NewAccountBody, SessionBody, SessionDto};
-pub use talleres::{ChargeOptionDto, CodeDto, NewStudentBody, ReviewEntryDto, RosterEntryDto, WorkshopDto};
+pub use talleres::{
+	ChargeOptionDto, CodeDto, NewStudentBody, ReviewEntryDto, RosterEntryDto, WorkshopDto, WorkshopFeesBody,
+};
 pub use webhooks::WebhookAckDto;

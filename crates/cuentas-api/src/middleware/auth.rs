@@ -173,6 +173,7 @@ fn es_de_la_app(metodo: &Method, ruta: &str) -> bool {
 		("GET", ["v1", "talleres", id]) => numero(id),
 		("GET", ["v1", "talleres", id, "alumnos" | "cobros" | "solicitudes" | "codigo"]) => numero(id),
 		("POST", ["v1", "talleres", id, "alumnos" | "codigo"]) => numero(id),
+		("PUT", ["v1", "talleres", id, "cuotas"]) => numero(id),
 		("POST", ["v1", "talleres", id, "alumnos", alumno, "aprobar" | "baja"]) => numero(id) && numero(alumno),
 		("GET", ["v1", "alumnos", id]) => numero(id),
 		("DELETE", ["v1", "alumnos", id, "foto"]) => numero(id),

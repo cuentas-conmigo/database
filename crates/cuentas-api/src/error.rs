@@ -178,6 +178,11 @@ impl From<PaymentError> for AppError {
 				"clabe-missing",
 				"this account has no active bank account to receive CoDi payments",
 			),
+			PaymentError::AlreadyPaid => Self::new(
+				StatusCode::CONFLICT,
+				"already-paid",
+				"this student already paid this charge",
+			),
 			PaymentError::Pey(error) => {
 				tracing::warn!(%error, "pey rejected the charge");
 				Self::new(

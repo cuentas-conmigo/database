@@ -9,6 +9,8 @@ pub struct Model {
 	pub tallerista_id: i32,
 	pub nombre: String,
 	pub cuota_mensual_mxn: i32,
+	/// Annual inscription this workshop charges, in MXN; 0 means none.
+	pub inscripcion_mxn: i32,
 	pub activo: i32,
 }
 
